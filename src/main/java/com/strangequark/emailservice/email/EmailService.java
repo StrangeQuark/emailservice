@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -23,14 +24,16 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import jakarta.mail.MessagingException;
+import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.MimeMessage;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -113,10 +116,18 @@ public class EmailService implements EmailSender {
 
             LOGGER.info("Email successfully sent");
             return ResponseEntity.ok(new Response("Your email has been sent"));
+        } catch(AddressException ex) {
+            LOGGER.error("Invalid email address when sending email: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(400).body(new Response("Invalid email address"));
+        } catch(MailException ex) {
+            LOGGER.error("Failed to send email: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(502).body(new Response("Unable to send email through the mail server"));
         } catch(MessagingException ex) {
             LOGGER.error("Failed to send email: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(400).body(
+            return ResponseEntity.status(500).body(
                     new Response("There was an error when sending email, please contact the system administrator")
             );
         } catch(IllegalArgumentException ex) {
@@ -125,6 +136,10 @@ public class EmailService implements EmailSender {
             return ResponseEntity.status(400).body(
                     new Response(ex.getMessage())
             );
+        } catch(Exception ex) {
+            LOGGER.error("Failed to send email: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(500).body(new Response("Failed to send email"));
         }
     }
 
@@ -162,8 +177,8 @@ public class EmailService implements EmailSender {
         } catch (Exception ex) {
             LOGGER.error("Failed to send email: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(400).body(
-                    new Response("Failed to send email: " + ex.getMessage())
+            return ResponseEntity.status(500).body(
+                    new Response("Failed to send email")
             );
         }
     }
@@ -176,16 +191,27 @@ public class EmailService implements EmailSender {
                 LOGGER.error("JWT does not have permission to manage email templates");
                 return ResponseEntity.status(403).body(new Response("JWT does not have permission to manage email templates"));
             }
+            if(templateName == null || templateName.isBlank())
+                throw new IllegalArgumentException("Template name must not be null");
+
             EmailTemplate template = emailTemplateRepository.findByName(templateName)
-                    .orElseThrow(() -> new RuntimeException("Template was not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Template was not found"));
 
             LOGGER.info("Template successfully retrieved");
             return ResponseEntity.ok(template);
+        } catch(IllegalArgumentException ex) {
+            LOGGER.error("Failed to retrieve template email: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(400).body(new Response(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to retrieve template email: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new Response(ex.getMessage()));
         } catch (Exception ex) {
             LOGGER.error("Failed to retrieve template email: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(400).body(
-                    new Response("Failed to retrieve template email: " + ex.getMessage())
+            return ResponseEntity.status(500).body(
+                    new Response("Failed to retrieve template email")
             );
         }
     }
@@ -202,7 +228,7 @@ public class EmailService implements EmailSender {
         } catch(Exception ex) {
             LOGGER.error("Failed to retrieve template emails: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(400).body(new Response("Failed to retrieve template emails: " + ex.getMessage()));
+            return ResponseEntity.status(500).body(new Response("Failed to retrieve template emails"));
         }
     }
 
@@ -220,8 +246,11 @@ public class EmailService implements EmailSender {
             }
 
             LOGGER.info("Setting email values from template");
+            if(request.getTemplateName() == null || request.getTemplateName().isBlank())
+                throw new IllegalArgumentException("Template name must not be null");
+
             EmailTemplate template = emailTemplateRepository.findByName(request.getTemplateName())
-                    .orElseThrow(() -> new RuntimeException("Template was not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Template was not found"));
 
             UUID token = null;
             ConfirmationToken confirmationToken = null;
@@ -274,11 +303,19 @@ public class EmailService implements EmailSender {
                 return ResponseEntity.ok(new Response("Template email successfully sent", token));
             }
             return ResponseEntity.ok(new Response("Template email successfully sent"));
+        } catch(IllegalArgumentException ex) {
+            LOGGER.error("Failed to send template email: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(400).body(new Response(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to send template email: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new Response(ex.getMessage()));
         } catch (Exception ex) {
             LOGGER.error("Failed to send template email: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(400).body(
-                    new Response("Failed to send template email: " + ex.getMessage())
+            return ResponseEntity.status(500).body(
+                    new Response("Failed to send template email")
             );
         }
     }
@@ -292,19 +329,19 @@ public class EmailService implements EmailSender {
                 return ResponseEntity.status(403).body(new Response("JWT does not have permission to manage email templates"));
             }
             if(request.getTemplateName() == null || request.getTemplateName().equals(""))
-                throw new RuntimeException("Template name must not be null");
+                throw new IllegalArgumentException("Template name must not be null");
 
             if(emailTemplateRepository.findByName(request.getTemplateName()).isPresent())
                 throw new ConflictException("Template with name " + request.getTemplateName() + " already exists");
 
             if(request.getSubject() == null || request.getSubject().equals(""))
-                throw new RuntimeException("Template subject must not be null");
+                throw new IllegalArgumentException("Template subject must not be null");
 
             if(request.getBody() == null || request.getBody().equals(""))
-                throw new RuntimeException("Template body must not be null");
+                throw new IllegalArgumentException("Template body must not be null");
 
             if(request.getTokenPurpose() != null && !request.getTokenPurpose().matches("[A-Z0-9_]+"))
-                throw new RuntimeException("Token purpose must contain only uppercase letters, numbers, and underscores");
+                throw new IllegalArgumentException("Token purpose must contain only uppercase letters, numbers, and underscores");
 
             LOGGER.debug("Building the template object");
             EmailTemplate template = new EmailTemplate(request.getTemplateName(), request.getSubject(), request.getBody(), request.getTokenPurpose());
@@ -313,6 +350,10 @@ public class EmailService implements EmailSender {
 
             LOGGER.info("Template creation successful");
             return ResponseEntity.ok(new Response("Template creation successful"));
+        } catch(IllegalArgumentException ex) {
+            LOGGER.error("Failed to create template: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(400).body(new Response(ex.getMessage()));
         } catch(ConflictException ex) {
             LOGGER.error("Template already exists: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
@@ -326,8 +367,8 @@ public class EmailService implements EmailSender {
         } catch (Exception ex) {
             LOGGER.error("Failed to create template: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(400).body(
-                    new Response("Failed to create template: " + ex.getMessage())
+            return ResponseEntity.status(500).body(
+                    new Response("Failed to create template")
             );
         }
     }
@@ -340,14 +381,17 @@ public class EmailService implements EmailSender {
                 LOGGER.error("JWT does not have permission to manage email templates");
                 return ResponseEntity.status(403).body(new Response("JWT does not have permission to manage email templates"));
             }
+            if(request.getTemplateName() == null || request.getTemplateName().isBlank())
+                throw new IllegalArgumentException("Template name must not be null");
+
             EmailTemplate template = emailTemplateRepository.findByName(request.getTemplateName())
-                    .orElseThrow(() -> new RuntimeException("Template was not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Template was not found"));
 
             if(request.getSubject() == null || request.getSubject().equals(""))
-                throw new RuntimeException("Template subject must not be null");
+                throw new IllegalArgumentException("Template subject must not be null");
 
             if(request.getBody() == null || request.getBody().equals(""))
-                throw new RuntimeException("Template body must not be null");
+                throw new IllegalArgumentException("Template body must not be null");
 
             template.setSubject(request.getSubject());
             template.setBody(request.getBody());
@@ -357,11 +401,19 @@ public class EmailService implements EmailSender {
 
             LOGGER.info("Template successfully updated");
             return ResponseEntity.ok(new Response("Template successfully updated"));
+        } catch(IllegalArgumentException ex) {
+            LOGGER.error("Failed to update template: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(400).body(new Response(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to update template: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new Response(ex.getMessage()));
         } catch (Exception ex) {
             LOGGER.error("Failed to update template: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(400).body(
-                    new Response("Failed to update template: " + ex.getMessage())
+            return ResponseEntity.status(500).body(
+                    new Response("Failed to update template")
             );
         }
     }
@@ -374,21 +426,32 @@ public class EmailService implements EmailSender {
                 LOGGER.error("JWT does not have permission to manage email templates");
                 return ResponseEntity.status(403).body(new Response("JWT does not have permission to manage email templates"));
             }
+            if(templateName == null || templateName.isBlank())
+                throw new IllegalArgumentException("Template name must not be null");
+
             if(templateName.equals("USER_REGISTER") || templateName.equals("USER_PASSWORD_RESET"))
-                throw new RuntimeException("System templates cannot be deleted");
+                throw new IllegalArgumentException("System templates cannot be deleted");
 
             EmailTemplate template = emailTemplateRepository.findByName(templateName)
-                    .orElseThrow(() -> new RuntimeException("Template was not found"));
+                    .orElseThrow(() -> new NoSuchElementException("Template was not found"));
 
             emailTemplateRepository.delete(template);
 
             LOGGER.info("Template successfully deleted");
             return ResponseEntity.ok(new Response("Template successfully deleted"));
+        } catch(IllegalArgumentException ex) {
+            LOGGER.error("Failed to delete template: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(400).body(new Response(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to delete template: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new Response(ex.getMessage()));
         } catch (Exception ex) {
             LOGGER.error("Failed to delete template: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(400).body(
-                    new Response("Failed to delete template: " + ex.getMessage())
+            return ResponseEntity.status(500).body(
+                    new Response("Failed to delete template")
             );
         }
     }
@@ -400,7 +463,7 @@ public class EmailService implements EmailSender {
         ConfirmationToken confirmationToken;
 
         try {
-            confirmationToken = confirmationTokenRepository.findByToken(token).orElseThrow(() -> new IllegalStateException("Token not found"));
+            confirmationToken = confirmationTokenRepository.findByToken(token).orElseThrow(() -> new NoSuchElementException("Token not found"));
 
             if (!TokenPurpose.REGISTRATION.name().equals(confirmationToken.getPurpose())) {
                 return ResponseEntity.status(404).body(new Response("Token not found"));
@@ -419,11 +482,15 @@ public class EmailService implements EmailSender {
             }
 
             confirmationTokenRepository.updateConfirmedAt(token, LocalDateTime.now());
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to confirm token: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new Response("Token not found"));
         } catch (Exception ex) {
             LOGGER.error("Failed to confirm token: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(404).body(
-                    new Response("Token not found")
+            return ResponseEntity.status(500).body(
+                    new Response("Failed to confirm token")
             );
         }
 
@@ -440,7 +507,7 @@ public class EmailService implements EmailSender {
         LOGGER.info("Attempting to enable user");
 
         try {
-            ConfirmationToken confirmationToken = confirmationTokenRepository.findByToken(token).orElseThrow(() -> new IllegalStateException("Token not found"));
+            ConfirmationToken confirmationToken = confirmationTokenRepository.findByToken(token).orElseThrow(() -> new NoSuchElementException("Token not found"));
 
             if (!TokenPurpose.REGISTRATION.name().equals(confirmationToken.getPurpose())) {
                 return ResponseEntity.status(404).body(new Response("Token not found"));
@@ -460,26 +527,31 @@ public class EmailService implements EmailSender {
                         "donotreply@emailservice.com", true, "USER_REGISTER",
                         null);
 
-                sendTemplateEmail(emailRequest, false);
+                ResponseEntity<?> response = sendTemplateEmail(emailRequest, false);
+                if(response.getStatusCode().value() != 200)
+                    return response;
+
                 return ResponseEntity.status(409).body(new Response("The token has expired - A new confirmation email has been sent"));
             }
 
             //Call the AuthService to enable the User
             LOGGER.debug("Attempting to send enableUser call to Auth service");
-            try {
-                authUtility.enableUser(confirmationToken.getEmail());
-            } catch (ResourceAccessException resourceAccessException) {
-                LOGGER.error("Unable to reach the Auth service");
-                LOGGER.error(resourceAccessException.getMessage());
-                return ResponseEntity.status(500).body(new Response("Error when enabling user - unable to reach auth service"));
-            }
+            authUtility.enableUser(confirmationToken.getEmail());
 
             confirmationTokenRepository.updateConfirmedAt(token, LocalDateTime.now());
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to enable user: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new Response("Token not found"));
+        } catch(RestClientException ex) {
+            LOGGER.error("Failed to enable user through Auth service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(502).body(new Response("Unable to enable user through Auth service"));
         } catch (Exception ex) {
             LOGGER.error("Failed to enable user: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(404).body(
-                    new Response("Token not found")
+            return ResponseEntity.status(500).body(
+                    new Response("Failed to enable user")
             );
         }
 
@@ -498,7 +570,7 @@ public class EmailService implements EmailSender {
         ConfirmationToken confirmationToken;
 
         try {
-            confirmationToken = confirmationTokenRepository.findByToken(token).orElseThrow(() -> new IllegalStateException("Token not found"));
+            confirmationToken = confirmationTokenRepository.findByToken(token).orElseThrow(() -> new NoSuchElementException("Token not found"));
 
             if (!TokenPurpose.PASSWORD_RESET.name().equals(confirmationToken.getPurpose())) {
                 return ResponseEntity.status(404).body(new Response("Token not found"));
@@ -516,13 +588,28 @@ public class EmailService implements EmailSender {
                 return ResponseEntity.status(409).body(new Response("The token has expired"));
             }
 
+            if(newPassword == null || newPassword.isBlank())
+                throw new IllegalArgumentException("New password must not be blank");
+
             authUtility.resetPassword(confirmationToken.getEmail(), newPassword);
             confirmationTokenRepository.updateConfirmedAt(token, LocalDateTime.now());
             telemetryUtility.sendTelemetryEvent("email-reset-password", Map.of());
+        } catch(IllegalArgumentException ex) {
+            LOGGER.error("Failed to reset user password: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(400).body(new Response(ex.getMessage()));
+        } catch(NoSuchElementException ex) {
+            LOGGER.error("Failed to reset user password: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(404).body(new Response("Token not found"));
+        } catch(RestClientException ex) {
+            LOGGER.error("Failed to reset user password through Auth service: " + ex.getMessage());
+            LOGGER.debug("Stack trace: ", ex);
+            return ResponseEntity.status(502).body(new Response("Unable to reset user password through Auth service"));
         } catch (Exception ex) {
             LOGGER.error("Failed to reset user password: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return ResponseEntity.status(404).body(new Response(ex.getMessage()));
+            return ResponseEntity.status(500).body(new Response("Failed to reset user password"));
         }
 
         LOGGER.info("User password successfully reset");
