@@ -50,18 +50,21 @@ public class AuthUtility {
                     String.class
             );
 
+            if(response == null)
+                throw new RestClientException("Auth service returned an empty authentication response");
+
             response = response.replace("\"", "");
             response = response.replace("}", "");
 
             if(!response.contains("jwtToken"))
-                throw new RuntimeException("jwtToken not found in authentication response");
+                throw new RestClientException("jwtToken not found in authentication response");
 
             LOGGER.debug("Service account authentication success");
             return response.substring(response.indexOf("jwtToken:") + 9).trim();
         } catch (RestClientException ex) {
             LOGGER.error("Failed to authenticate service account: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
-            return null;
+            throw ex;
         }
     }
 
@@ -92,6 +95,7 @@ public class AuthUtility {
         } catch (JSONException ex) {
             LOGGER.error("Failed to enable user in auth utility: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
+            throw new IllegalStateException("Failed to build enable-user request", ex);
         }
     }
 
@@ -123,6 +127,7 @@ public class AuthUtility {
         } catch (JSONException ex) {
             LOGGER.error("Failed to reset user password in auth utility: " + ex.getMessage());
             LOGGER.debug("Stack trace: ", ex);
+            throw new IllegalStateException("Failed to build password-reset request", ex);
         }
     }
 }
