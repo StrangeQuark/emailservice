@@ -7,6 +7,7 @@ services:
     ports:
       - "6005:6005"
     container_name: email-service
+    restart: unless-stopped
     read_only: true
     cap_drop:
       - ALL
@@ -20,9 +21,12 @@ services:
     logging:
       driver: json-file
     depends_on:
-      - email-db
-      - maildev
-      - email-kafka
+      email-db:
+        condition: service_healthy
+      maildev:
+        condition: service_healthy
+      email-kafka:
+        condition: service_healthy
     environment:
       - SPRING_APPLICATION_NAME=${SPRING_APPLICATION_NAME}
       - SERVER_PORT=${SERVER_PORT}
@@ -79,9 +83,17 @@ services:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=${POSTGRES_DB}
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\"" ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
   maildev:
     image: 'maildev/maildev@sha256:272239339ccda09531014608436367c26d8ee645e0b17952dd00601050d0340a'
     container_name: maildev
+    restart: unless-stopped
     networks:
       - shared-network
     ports:
@@ -92,16 +104,26 @@ services:
   email-zookeeper:
     image: 'confluentinc/cp-zookeeper:7.6.0@sha256:9babd1c0beaf93189982bdbb9fe4bf194a2730298b640c057817746c19838866'
     container_name: email-zookeeper
+    restart: unless-stopped
     environment:
       - ZOOKEEPER_CLIENT_PORT=${ZOOKEEPER_CLIENT_PORT}
       - ZOOKEEPER_TICK_TIME=${ZOOKEEPER_TICK_TIME}
     networks:
       - shared-network
+    healthcheck:
+      test: [ "CMD-SHELL", "cub zk-ready localhost:$${ZOOKEEPER_CLIENT_PORT} 3" ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
   email-kafka:
     image: 'confluentinc/cp-kafka:7.6.0@sha256:24cdd3a7fa89d2bed150560ebea81ff1943badfa61e51d66bb541a6b0d7fb047'
     container_name: email-kafka
+    restart: unless-stopped
     depends_on:
-      - email-zookeeper
+      email-zookeeper:
+        condition: service_healthy
     networks:
       - shared-network
     environment:
@@ -111,6 +133,13 @@ services:
       - KAFKA_LISTENERS=${KAFKA_LISTENERS}
       - KAFKA_ADVERTISED_LISTENERS=${KAFKA_ADVERTISED_LISTENERS}
       - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=${KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR}
+    healthcheck:
+      test: [ "CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 > /dev/null 2>&1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
 networks:
   emaildb-network:
     internal: true
