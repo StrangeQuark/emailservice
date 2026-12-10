@@ -18,7 +18,7 @@ public class EmailTemplate {
     @Convert(converter = StringEncryptDecryptConverter.class)
     private String name;
 
-    @Column(nullable=false)
+    @Column(nullable=false, columnDefinition = "TEXT")
     @Convert(converter = StringEncryptDecryptConverter.class)
     private String subject;
 

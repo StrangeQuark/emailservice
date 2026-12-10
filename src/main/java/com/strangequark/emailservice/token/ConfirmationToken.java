@@ -19,6 +19,7 @@ public class ConfirmationToken {
     @Convert(converter = StringEncryptDecryptConverter.class)
     private String purpose;
 
+    @Column(length = 512)
     @Convert(converter = StringEncryptDecryptConverter.class)
     private String email;
 
