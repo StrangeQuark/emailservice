@@ -5,7 +5,7 @@ services:
       - shared-network
       - emaildb-network
     ports:
-      - "6005:6005"
+      - "${SERVER_PORT}:${SERVER_PORT}"
     container_name: email-service
     restart: unless-stopped
     read_only: true
@@ -67,7 +67,7 @@ services:
       - JWT_ISSUER=${JWT_ISSUER}
       - SERVICE_SECRET_EMAIL=${SERVICE_SECRET_EMAIL}
     healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:6005/api/email/health" ]
+      test: [ "CMD", "curl", "-f", "http://localhost:${SERVER_PORT}/api/email/health" ]
       interval: 10s
       timeout: 5s
       retries: 20
